@@ -14,6 +14,10 @@
     <!-- After "split screen" on one card; %1$s is that app's name. -->
     <string name="recents_split_pick">chọn ứng dụng để đặt bên cạnh %1$s</string>
     <string name="recents_cancel">hủy</string>
+    <!-- The menu of a split screen pair's card. %1$s is one of the two apps' names. -->
+    <string name="recents_open_alone">chỉ mở %1$s</string>
+    <!-- Shows the pair as two cards again, without opening either. -->
+    <string name="recents_separate">tách riêng</string>
     <string name="recents_unsupported">bản này liệt kê các ứng dụng bạn đã mở từ launcher. launcher từ GitHub hoặc F-Droid hiển thị mọi ứng dụng đang mở kèm ảnh chụp màn hình, thông qua Shizuku</string>
     <string name="recents_no_shizuku">ảnh chụp màn hình và đóng ứng dụng cần có Shizuku, một ứng dụng miễn phí cấp cho launcher quyền truy cập của adb vào các ứng dụng gần đây. cho đến lúc đó, đây là các ứng dụng bạn đã mở từ launcher</string>
     <string name="recents_get_shizuku">tải Shizuku</string>

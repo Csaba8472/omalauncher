@@ -14,6 +14,10 @@
     <!-- After "split screen" on one card; %1$s is that app's name. -->
     <string name="recents_split_pick">%1$s uygulamasının yanına koyulacak uygulamayı seç</string>
     <string name="recents_cancel">iptal</string>
+    <!-- The menu of a split screen pair's card. %1$s is one of the two apps' names. -->
+    <string name="recents_open_alone">yalnızca %1$s uygulamasını aç</string>
+    <!-- Shows the pair as two cards again, without opening either. -->
+    <string name="recents_separate">ayır</string>
     <string name="recents_unsupported">bu sürüm, başlatıcıdan açtığın uygulamaları listeler. GitHub veya F-Droid\'deki başlatıcı, Shizuku aracılığıyla açık olan her uygulamayı ekran görüntüsüyle gösterir</string>
     <string name="recents_no_shizuku">ekran görüntüleri ve uygulamaları kapatmak için Shizuku gerekir: başlatıcıya son uygulamalar için adb erişimi veren ücretsiz bir uygulama. o zamana kadar burada başlatıcıdan açtığın uygulamalar listelenir</string>
     <string name="recents_get_shizuku">Shizuku\'yu edin</string>

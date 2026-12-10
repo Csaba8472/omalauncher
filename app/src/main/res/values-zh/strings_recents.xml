@@ -14,6 +14,10 @@
     <!-- After "split screen" on one card; %1$s is that app's name. -->
     <string name="recents_split_pick">选择要与 %1$s 并排显示的应用</string>
     <string name="recents_cancel">取消</string>
+    <!-- The menu of a split screen pair's card. %1$s is one of the two apps' names. -->
+    <string name="recents_open_alone">单独打开 %1$s</string>
+    <!-- Shows the pair as two cards again, without opening either. -->
+    <string name="recents_separate">分开</string>
     <string name="recents_unsupported">此版本列出你从启动器打开过的应用。GitHub 或 F-Droid 版启动器可通过 Shizuku 显示所有打开的应用及其截图</string>
     <string name="recents_no_shizuku">显示截图和关闭应用需要 Shizuku。它是一款免费应用，能让启动器以 adb 的权限访问最近应用。在此之前，这里列出你从启动器打开过的应用</string>
     <string name="recents_get_shizuku">获取 Shizuku</string>

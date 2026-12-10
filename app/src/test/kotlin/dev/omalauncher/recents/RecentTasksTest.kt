@@ -44,4 +44,9 @@ class RecentTasksTest {
         val tasks = listOf(task(1, "a"), task(2, "b"))
         assertEquals(listOf(listOf(1), listOf(2)), groupSplits(tasks, emptyList()).map { group -> group.map { it.id } })
     }
+
+    @Test fun aSeparatedPairShowsAsTwoCards() {
+        val tasks = listOf(task(1, "a", lastActive = 40), task(2, "b", lastActive = 40))
+        assertEquals(listOf(listOf(1), listOf(2)), groupSplits(tasks, emptyList(), listOf(2 to 1)).map { group -> group.map { it.id } })
+    }
 }

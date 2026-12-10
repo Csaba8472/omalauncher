@@ -65,6 +65,9 @@ interface TaskSource {
     fun remove(taskId: Int): Boolean
 
     @WorkerThread
+    fun openAlone(taskId: Int): Boolean
+
+    @WorkerThread
     fun windowModes(): Set<WindowMode>
 
     @WorkerThread
@@ -92,6 +95,7 @@ fun shownTasks(
 fun groupSplits(
     tasks: List<RecentTask>,
     pairs: Collection<Pair<Int, Int>>,
+    apart: Collection<Pair<Int, Int>> = emptyList(),
 ): List<List<RecentTask>> {
     val groups = mutableListOf<List<RecentTask>>()
     var i = 0
@@ -99,7 +103,8 @@ fun groupSplits(
         val task = tasks[i]
         val next = tasks.getOrNull(i + 1)
         val made = next?.let { n -> pairs.firstOrNull { it == (task.id to n.id) || it == (n.id to task.id) } }
-        val together = next != null && task.lastActive != 0L && task.lastActive == next.lastActive
+        val separated = next != null && ((task.id to next.id) in apart || (next.id to task.id) in apart)
+        val together = next != null && !separated && task.lastActive != 0L && task.lastActive == next.lastActive
         if (next != null && (made != null || together)) {
             groups += if (made != null && made.first == next.id) listOf(next, task) else listOf(task, next)
             i += 2

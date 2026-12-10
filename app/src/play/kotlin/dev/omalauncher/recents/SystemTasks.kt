@@ -24,6 +24,8 @@ private object NoSystemTasks : TaskSource {
 
     override fun remove(taskId: Int) = false
 
+    override fun openAlone(taskId: Int) = false
+
     override fun windowModes() = emptySet<WindowMode>()
 
     override fun float(

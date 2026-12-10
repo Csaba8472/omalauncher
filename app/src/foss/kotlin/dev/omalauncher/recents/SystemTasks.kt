@@ -211,6 +211,16 @@ class SystemTasks(
         }
 
     @WorkerThread
+    override fun openAlone(taskId: Int): Boolean =
+        call("openAlone", false) {
+            val options = ActivityOptions.makeBasic()
+            ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.java).invoke(options, WINDOWING_MODE_FULLSCREEN)
+            val result = method("startActivityFromRecents", Int::class.java, Bundle::class.java).invoke(service(), taskId, options.toBundle()) as Int
+            Log.i(TAG, "openAlone($taskId): $result")
+            result >= 0
+        }
+
+    @WorkerThread
     override fun windowModes(): Set<WindowMode> =
         call("windowModes", emptySet()) {
             val methods = service().javaClass.methods.map { it.name }.toSet()
@@ -282,6 +292,7 @@ class SystemTasks(
         private const val RECENT_IGNORE_UNAVAILABLE = 0x0002
         private const val PER_USER_RANGE = 100000
         private const val NO_CAPTURE_TIME = -1L
+        private const val WINDOWING_MODE_FULLSCREEN = 1
         private const val WINDOWING_MODE_FREEFORM = 5
         private const val SPLIT_POSITION_BOTTOM_OR_RIGHT = 1
         private const val SPLIT_SETTLE_MS = 350L

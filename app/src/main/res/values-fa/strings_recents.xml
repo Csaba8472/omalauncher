@@ -14,6 +14,10 @@
     <!-- After "split screen" on one card; %1$s is that app's name. -->
     <string name="recents_split_pick">برنامه‌ای را که می‌خواهید کنار %1$s باشد انتخاب کنید</string>
     <string name="recents_cancel">لغو</string>
+    <!-- The menu of a split screen pair's card. %1$s is one of the two apps' names. -->
+    <string name="recents_open_alone">باز کردن %1$s به‌تنهایی</string>
+    <!-- Shows the pair as two cards again, without opening either. -->
+    <string name="recents_separate">جدا کردن</string>
     <string name="recents_unsupported">این نسخه برنامه‌هایی را فهرست می‌کند که از لانچر باز کرده‌اید. لانچر نسخه GitHub یا F-Droid از طریق Shizuku همه برنامه‌های باز را با نماگرفت نشان می‌دهد</string>
     <string name="recents_no_shizuku">نماگرفت و بستن برنامه‌ها به Shizuku نیاز دارد، برنامه‌ای رایگان که دسترسی adb به برنامه‌های اخیر را به لانچر می‌دهد. تا آن زمان، اینجا برنامه‌هایی فهرست می‌شوند که از لانچر باز کرده‌اید</string>
     <string name="recents_get_shizuku">دریافت Shizuku</string>

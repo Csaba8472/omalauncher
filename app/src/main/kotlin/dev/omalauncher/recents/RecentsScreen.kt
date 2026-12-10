@@ -107,6 +107,8 @@ private val shownLast = mutableListOf<RecentCard>()
 
 private val splitPairs = mutableListOf<Pair<Int, Int>>()
 
+private val splitApart = mutableListOf<Pair<Int, Int>>()
+
 private const val MAX_TASKS = 24
 private const val MAX_APPS = 12
 
@@ -130,7 +132,7 @@ internal fun RecentsScreen(
                 val hidden = setOf(RecentsActivity::class.java.name, MainActivity::class.java.name)
                 val known = cards.associateBy { it.key }
                 withContext(Dispatchers.IO) {
-                    groupSplits(shownTasks(source.tasks(MAX_TASKS), context.packageName, hidden), splitPairs).map { group ->
+                    groupSplits(shownTasks(source.tasks(MAX_TASKS), context.packageName, hidden), splitPairs, splitApart).map { group ->
                         known[group.joinToString("+", transform = ::taskKey)] ?: groupCard(runtime, context, group)
                     }
                 }
@@ -224,9 +226,49 @@ internal fun RecentsScreen(
 
     val splitLabel = stringResource(R.string.recents_split)
     val floatLabel = stringResource(R.string.recents_float)
+    val aloneLabel = stringResource(R.string.recents_open_alone)
+    val separateLabel = stringResource(R.string.recents_separate)
+
+    fun forget(pair: Pair<Int, Int>) {
+        splitPairs.removeAll { it == pair || it == (pair.second to pair.first) }
+        splitApart += pair
+    }
+
+    fun separate(card: RecentCard) {
+        val top = card.task ?: return
+        val bottom = card.pair ?: return
+        val bottomTask = bottom.task ?: return
+        forget(top.id to bottomTask.id)
+        val index = cards.indexOf(card).takeIf { it >= 0 } ?: return
+        val single = RecentCard(taskKey(top), card.label.substringBefore(" | "), card.icon, task = top).also { it.snapshot = card.snapshot }
+        cards[index] = single
+        cards.add(index + 1, bottom)
+        shownLast.clear()
+        shownLast += cards
+    }
+
+    fun openAlone(
+        card: RecentCard,
+        part: RecentCard,
+    ) {
+        val task = part.task ?: return
+        val other = listOfNotNull(card.task, card.pair?.task).firstOrNull { it.id != task.id } ?: return
+        forget(task.id to other.id)
+        scope.launch {
+            if (!withContext(Dispatchers.IO) { source.openAlone(task.id) }) runtime.androidApps.open(task.component, null)
+            onOpened()
+        }
+    }
 
     fun menuOf(card: RecentCard): List<Pair<String, () -> Unit>> =
-        if (card.task == null || card.pair != null || splitFirst != null) {
+        if (card.pair != null && splitFirst == null) {
+            val top = RecentCard(card.key, card.label.substringBefore(" | "), card.icon, task = card.task)
+            listOf(
+                aloneLabel.format(top.label) to { openAlone(card, top) },
+                aloneLabel.format(card.pair.label) to { openAlone(card, card.pair) },
+                separateLabel to { separate(card) },
+            )
+        } else if (card.task == null || card.pair != null || splitFirst != null) {
             emptyList()
         } else {
             listOfNotNull(
@@ -490,8 +532,14 @@ private fun Picture(
         when {
             snapshot != null -> {
                 val shape = (snapshot.height.toFloat() / snapshot.width) / (maxHeight / maxWidth)
-                val scale = if (shape in 0.8f..1.25f) ContentScale.Crop else ContentScale.Fit
-                Image(snapshot, card.label, Modifier.fillMaxSize(), contentScale = scale, alignment = Alignment.TopCenter)
+                val fits = shape in 0.8f..1.25f
+                Image(
+                    snapshot,
+                    card.label,
+                    Modifier.fillMaxSize(),
+                    contentScale = if (fits) ContentScale.Crop else ContentScale.Fit,
+                    alignment = if (fits) Alignment.TopCenter else Alignment.Center,
+                )
             }
             icon != null -> Image(icon, card.label, Modifier.size(56.dp))
             else -> BasicText(card.label.take(1).uppercase(), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Title))

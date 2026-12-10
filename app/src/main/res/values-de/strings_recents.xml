@@ -14,6 +14,10 @@
     <!-- After "split screen" on one card; %1$s is that app's name. -->
     <string name="recents_split_pick">wähle die app, die neben %1$s soll</string>
     <string name="recents_cancel">abbrechen</string>
+    <!-- The menu of a split screen pair's card. %1$s is one of the two apps' names. -->
+    <string name="recents_open_alone">nur %1$s öffnen</string>
+    <!-- Shows the pair as two cards again, without opening either. -->
+    <string name="recents_separate">trennen</string>
     <string name="recents_unsupported">diese version listet die apps auf, die du aus dem launcher geöffnet hast. der launcher von GitHub oder F-Droid zeigt über Shizuku jede offene app mit screenshot</string>
     <string name="recents_no_shizuku">für screenshots und das schließen von apps braucht es Shizuku, eine kostenlose app, die dem launcher den adb-zugriff auf die letzten apps gibt. bis dahin stehen hier die apps, die du aus dem launcher geöffnet hast</string>
     <string name="recents_get_shizuku">Shizuku holen</string>
