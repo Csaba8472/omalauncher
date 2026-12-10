@@ -1,7 +1,9 @@
 package dev.omalauncher.recents
 
 import android.content.ComponentName
+import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Bundle
 import androidx.annotation.WorkerThread
 
@@ -14,9 +16,12 @@ data class RecentTask(
     /** Android's user id: 0 for the owner, another for a work profile or a clone. */
     val userId: Int,
     val home: Boolean,
+    val baseIntent: Intent? = null,
 ) {
     val component get() = ComponentName(packageName, className)
 }
+
+enum class WindowMode { Split, Float }
 
 sealed interface TasksAccess {
     /** Play's build has no Shizuku client. */
@@ -56,6 +61,21 @@ interface TaskSource {
 
     @WorkerThread
     fun remove(taskId: Int): Boolean
+
+    @WorkerThread
+    fun windowModes(): Set<WindowMode>
+
+    @WorkerThread
+    fun float(
+        taskId: Int,
+        bounds: Rect,
+    ): Boolean
+
+    @WorkerThread
+    fun split(
+        first: RecentTask,
+        second: RecentTask,
+    ): Boolean
 }
 
 fun shownTasks(

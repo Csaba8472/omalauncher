@@ -3,6 +3,7 @@ package dev.omalauncher.recents
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Bundle
 
 private object NoSystemTasks : TaskSource {
@@ -22,6 +23,18 @@ private object NoSystemTasks : TaskSource {
     ) = false
 
     override fun remove(taskId: Int) = false
+
+    override fun windowModes() = emptySet<WindowMode>()
+
+    override fun float(
+        taskId: Int,
+        bounds: Rect,
+    ) = false
+
+    override fun split(
+        first: RecentTask,
+        second: RecentTask,
+    ) = false
 }
 
 fun taskSource(context: Context): TaskSource = NoSystemTasks

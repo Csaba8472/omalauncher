@@ -8,6 +8,12 @@
     <string name="recents_empty">rien d\'ouvert</string>
     <!-- A screen reader's action on a card; swiping it up does the same. -->
     <string name="recents_remove">retirer des récents</string>
+    <!-- The menu of a card, from a tap on its name or a long press on it. -->
+    <string name="recents_split">écran partagé</string>
+    <string name="recents_float">fenêtre flottante</string>
+    <!-- After "split screen" on one card; %1$s is that app's name. -->
+    <string name="recents_split_pick">choisis l\'appli à mettre à côté de %1$s</string>
+    <string name="recents_cancel">annuler</string>
     <string name="recents_unsupported">cette version liste les applis que tu as ouvertes depuis le launcher. le launcher de GitHub ou F-Droid montre toutes les applis ouvertes avec une capture d\'écran, grâce à Shizuku</string>
     <string name="recents_no_shizuku">les captures d\'écran et la fermeture des applis nécessitent Shizuku, une appli gratuite qui donne au launcher l\'accès d\'adb aux applis récentes. en attendant, voici les applis que tu as ouvertes depuis le launcher</string>
     <string name="recents_get_shizuku">obtenir Shizuku</string>

@@ -2,12 +2,15 @@ package dev.omalauncher.recents
 
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
+import android.graphics.Rect
 import android.hardware.HardwareBuffer
 import android.os.Build
 import android.os.Bundle
@@ -105,6 +108,7 @@ class SystemTasks(
             label = label,
             userId = userIdOf(info),
             home = base?.hasCategory(Intent.CATEGORY_HOME) == true,
+            baseIntent = base,
         )
     }
 
@@ -202,6 +206,53 @@ class SystemTasks(
             removed
         }
 
+    @WorkerThread
+    override fun windowModes(): Set<WindowMode> =
+        call("windowModes", emptySet()) {
+            val methods = service().javaClass.methods.map { it.name }.toSet()
+            buildSet {
+                if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT) || "getMiuiFreeFormManagerService" in methods) add(WindowMode.Float)
+                if ("startIntentInSplitScreen" in methods) add(WindowMode.Split)
+            }
+        }
+
+    @WorkerThread
+    override fun float(
+        taskId: Int,
+        bounds: Rect,
+    ): Boolean =
+        call("float", false) {
+            val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
+            ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.java).invoke(options, WINDOWING_MODE_FREEFORM)
+            val result = method("startActivityFromRecents", Int::class.java, Bundle::class.java).invoke(service(), taskId, options.toBundle()) as Int
+            Log.i(TAG, "float($taskId): $result")
+            result >= 0
+        }
+
+    /** OEM split screen on Xiaomi ("SoSc") puts the pending intent's app beside the app that fills the screen. */
+    @WorkerThread
+    override fun split(
+        first: RecentTask,
+        second: RecentTask,
+    ): Boolean =
+        call("split", false) {
+            val intent = second.baseIntent ?: return@call false
+            val opened = method("startActivityFromRecents", Int::class.java, Bundle::class.java).invoke(service(), first.id, null) as Int
+            if (opened < 0) return@call false
+            Thread.sleep(SPLIT_SETTLE_MS)
+            val pending =
+                PendingIntent.getActivity(
+                    context,
+                    second.id,
+                    Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            method("startIntentInSplitScreen", PendingIntent::class.java, Int::class.java, Int::class.java)
+                .invoke(service(), pending, second.userId, SPLIT_POSITION_BOTTOM_OR_RIGHT)
+            Log.i(TAG, "split(${first.id}, ${second.id})")
+            true
+        }
+
     private inline fun <T> call(
         name: String,
         fallback: T,
@@ -227,6 +278,9 @@ class SystemTasks(
         private const val RECENT_IGNORE_UNAVAILABLE = 0x0002
         private const val PER_USER_RANGE = 100000
         private const val NO_CAPTURE_TIME = -1L
+        private const val WINDOWING_MODE_FREEFORM = 5
+        private const val SPLIT_POSITION_BOTTOM_OR_RIGHT = 1
+        private const val SPLIT_SETTLE_MS = 350L
         private const val RESOLUTION_HIGH = 1
         private const val RESOLUTION_LOW = 2
         private const val RESOLUTION_ANY = 3

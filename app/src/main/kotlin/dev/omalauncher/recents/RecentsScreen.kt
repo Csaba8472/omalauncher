@@ -7,6 +7,12 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import androidx.compose.animation.core.Animatable
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.combinedClickable
+import dev.omalauncher.ui.BelowAnchorStart
+import dev.omalauncher.ui.ChoicePopup
+import dev.omalauncher.ui.Glyph
+import dev.omalauncher.ui.Symbol
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -162,17 +168,78 @@ internal fun RecentsScreen(
         }
     }
 
+    var modes by remember { mutableStateOf(emptySet<WindowMode>()) }
+    LaunchedEffect(access) { if (access == TasksAccess.Ready) modes = withContext(Dispatchers.IO) { source.windowModes() } }
+    var splitFirst by remember { mutableStateOf<RecentCard?>(null) }
+    BackHandler(enabled = splitFirst != null) { splitFirst = null }
+
+    fun float(card: RecentCard) {
+        val task = card.task ?: return
+        val bounds = floatBounds(view)
+        scope.launch {
+            if (withContext(Dispatchers.IO) { source.float(task.id, bounds) }) onOpened() else open(card, null)
+        }
+    }
+
+    fun split(
+        first: RecentCard,
+        second: RecentCard,
+    ) {
+        splitFirst = null
+        val a = first.task ?: return
+        val b = second.task ?: return
+        scope.launch {
+            withContext(Dispatchers.IO) { source.split(a, b) }
+            onOpened()
+        }
+    }
+
+    fun tap(
+        card: RecentCard,
+        bounds: Rect?,
+    ) {
+        val first = splitFirst
+        when {
+            first == null -> open(card, bounds)
+            first.key == card.key -> splitFirst = null
+            else -> split(first, card)
+        }
+    }
+
+    val splitLabel = stringResource(R.string.recents_split)
+    val floatLabel = stringResource(R.string.recents_float)
+
+    fun menuOf(card: RecentCard): List<Pair<String, () -> Unit>> =
+        if (card.task == null || splitFirst != null) {
+            emptyList()
+        } else {
+            listOfNotNull(
+                (splitLabel to { splitFirst = card }).takeIf { WindowMode.Split in modes },
+                (floatLabel to { float(card) }).takeIf { WindowMode.Float in modes },
+            )
+        }
+
     Box(
         Modifier
             .fillMaxSize()
             .background(Palette.background)
-            .clickable(onClick = onClose)
+            .clickable(onClick = { if (splitFirst != null) splitFirst = null else onClose() })
             .safeDrawingPadding(),
     ) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { PanelTitle(stringResource(R.string.recents_title)) }
-                if (access == TasksAccess.Ready && cards.isNotEmpty()) {
+                val picking = splitFirst
+                if (picking != null) {
+                    BasicText(
+                        stringResource(R.string.recents_split_pick, picking.label),
+                        Modifier.weight(1f),
+                        style = Mono.copy(color = Palette.accent, fontSize = TextSize.Item),
+                    )
+                    BracketAction(stringResource(R.string.recents_cancel), Palette.muted) { splitFirst = null }
+                } else {
+                    Box(Modifier.weight(1f)) { PanelTitle(stringResource(R.string.recents_title)) }
+                }
+                if (picking == null && access == TasksAccess.Ready && cards.isNotEmpty()) {
                     BracketAction(stringResource(R.string.recents_clear_all), Palette.accent) {
                         val all = cards.toList()
                         cards.clear()
@@ -187,12 +254,18 @@ internal fun RecentsScreen(
                 if (loaded && cards.isEmpty()) {
                     BasicText(stringResource(R.string.recents_empty), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item))
                 } else {
-                    Cards(cards, source, reloads, removable = access == TasksAccess.Ready, onOpen = ::open, onRemove = ::remove)
+                    Cards(cards, source, reloads, removable = access == TasksAccess.Ready && splitFirst == null, picked = splitFirst?.key, menuOf = ::menuOf, onOpen = ::tap, onRemove = ::remove)
                 }
             }
             AccessNote(runtime, access)
         }
     }
+}
+
+private fun floatBounds(view: View): android.graphics.Rect {
+    val width = view.rootView.width
+    val height = view.rootView.height
+    return android.graphics.Rect(width * 7 / 100, height * 22 / 100, width * 93 / 100, height * 72 / 100)
 }
 
 private fun scaleUp(
@@ -239,6 +312,8 @@ private fun Cards(
     source: TaskSource,
     reloads: Int,
     removable: Boolean,
+    picked: String?,
+    menuOf: (RecentCard) -> List<Pair<String, () -> Unit>>,
     onOpen: (RecentCard, Rect?) -> Unit,
     onRemove: (RecentCard) -> Unit,
 ) {
@@ -255,7 +330,7 @@ private fun Cards(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             itemsIndexed(cards, key = { _, card -> card.key }) { _, card ->
-                Card(card, source, reloads, cardWidth, maxHeight, removable, onOpen, onRemove, Modifier.animateItem())
+                Card(card, source, reloads, cardWidth, maxHeight, removable, card.key == picked, menuOf(card), onOpen, onRemove, Modifier.animateItem())
             }
         }
     }
@@ -269,6 +344,8 @@ private fun Card(
     width: Dp,
     maxHeight: Dp,
     removable: Boolean,
+    picked: Boolean,
+    menu: List<Pair<String, () -> Unit>>,
     onOpen: (RecentCard, Rect?) -> Unit,
     onRemove: (RecentCard) -> Unit,
     modifier: Modifier,
@@ -325,23 +402,38 @@ private fun Card(
                 },
             ),
     ) {
-        Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            card.icon?.let { Image(it, null, Modifier.size(22.dp)) }
-            BasicText(
-                card.label,
-                Modifier.padding(start = 8.dp),
-                style = Mono.copy(fontSize = TextSize.Item),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        var menuOpen by remember { mutableStateOf(false) }
+        Box {
+            Row(
+                Modifier
+                    .padding(bottom = 8.dp)
+                    .then(if (menu.isNotEmpty()) Modifier.clickable { menuOpen = true } else Modifier),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                card.icon?.let { Image(it, null, Modifier.size(22.dp)) }
+                BasicText(
+                    card.label,
+                    Modifier.padding(start = 8.dp).weight(1f, fill = false),
+                    style = Mono.copy(fontSize = TextSize.Item, color = if (picked) Palette.accent else Palette.foreground),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (menu.isNotEmpty()) Symbol(Glyph.ChevronDown, Palette.muted, Modifier.padding(start = 6.dp))
+            }
+            if (menuOpen) {
+                ChoicePopup(menu, null, BelowAnchorStart, onDismiss = { menuOpen = false }, onPick = { it.second() }, label = { it.first })
+            }
         }
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(pictureHeight)
-                .frame(LauncherStyle.borderWidth, LauncherStyle.tileBorder, Palette.surface, radius = 16.dp)
+                .frame(if (picked) 2.dp else LauncherStyle.borderWidth, if (picked) Palette.accent else LauncherStyle.tileBorder, Palette.surface, radius = 16.dp)
                 .onGloballyPositioned { bounds = it.boundsInWindow() }
-                .clickable { onOpen(card, bounds) },
+                .combinedClickable(
+                    onClick = { onOpen(card, bounds) },
+                    onLongClick = if (menu.isNotEmpty()) ({ menuOpen = true }) else null,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             val snapshot = card.snapshot
