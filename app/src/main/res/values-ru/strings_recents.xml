@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The recent apps screen (recents/RecentsScreen.kt). -->
+    <string name="recents_title">недавние приложения</string>
+    <!-- The Quick Settings tile and the shortcut that open it, shown by Android, so capitalized. -->
+    <string name="recents_tile">Недавние приложения</string>
+    <string name="recents_clear_all">очистить всё</string>
+    <string name="recents_empty">ничего не открыто</string>
+    <!-- A screen reader's action on a card; swiping it up does the same. -->
+    <string name="recents_remove">убрать из недавних</string>
+    <string name="recents_unsupported">эта сборка показывает приложения, которые вы открывали из лаунчера. лаунчер из GitHub или F-Droid показывает все открытые приложения со снимками экрана через Shizuku</string>
+    <string name="recents_no_shizuku">для снимков экрана и закрытия приложений нужен Shizuku — бесплатное приложение, которое даёт лаунчеру доступ adb к недавним приложениям. а пока здесь показаны приложения, которые вы открывали из лаунчера</string>
+    <string name="recents_get_shizuku">скачать Shizuku</string>
+    <string name="recents_not_running">Shizuku не запущен. запустите его в Shizuku через отладку по Wi-Fi и повторяйте после каждой перезагрузки. на телефонах Xiaomi также включите «отладка по USB (настройки безопасности)» в параметрах разработчика</string>
+    <string name="recents_open_shizuku">открыть Shizuku</string>
+    <string name="recents_needs_permission">разрешите лаунчеру использовать Shizuku, чтобы показывать открытые приложения со снимками экрана и закрывать их</string>
+    <string name="recents_allow">разрешить</string>
+    <!-- %1$s is Android's error, in English. -->
+    <string name="recents_failed">android отказал в доступе к недавним приложениям: %1$s</string>
+</resources>

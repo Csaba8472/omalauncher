@@ -1,0 +1,375 @@
+package dev.omalauncher.recents
+
+import android.app.ActivityOptions
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.omalauncher.MainActivity
+import dev.omalauncher.R
+import dev.omalauncher.Runtime
+import dev.omalauncher.system.openUrl
+import dev.omalauncher.ui.BracketAction
+import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.Mono
+import dev.omalauncher.ui.Palette
+import dev.omalauncher.ui.PanelTitle
+import dev.omalauncher.ui.TextSize
+import dev.omalauncher.ui.frame
+import dev.omalauncher.ui.home.AppHit
+import dev.omalauncher.ui.home.icons
+import dev.omalauncher.ui.home.open
+import dev.omalauncher.ui.home.recentApps
+import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal class RecentCard(
+    val key: String,
+    val label: String,
+    val icon: ImageBitmap?,
+    val task: RecentTask? = null,
+    val hit: AppHit? = null,
+) {
+    var snapshot by mutableStateOf<ImageBitmap?>(null)
+}
+
+private const val MAX_TASKS = 24
+private const val MAX_APPS = 12
+
+@Composable
+internal fun RecentsScreen(
+    runtime: Runtime,
+    reloads: Int,
+    onClose: () -> Unit,
+    onOpened: () -> Unit,
+) {
+    val context = LocalContext.current
+    val source = runtime.tasks
+    val access = source.access
+    val cards = remember { mutableStateListOf<RecentCard>() }
+    var loaded by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(reloads, access) {
+        val fresh =
+            if (access == TasksAccess.Ready) {
+                val tasks = withContext(Dispatchers.IO) { source.tasks(MAX_TASKS) }
+                val hidden = setOf(RecentsActivity::class.java.name, MainActivity::class.java.name)
+                shownTasks(tasks, context.packageName, hidden).map { task -> taskCard(runtime, context, task) }
+            } else {
+                recentApps(runtime, MAX_APPS).map { hit -> RecentCard(hit.key, hit.label, hit.icons(runtime).first, hit = hit) }
+            }
+        cards.clear()
+        cards += fresh
+        loaded = true
+    }
+
+    fun remove(card: RecentCard) {
+        cards.remove(card)
+        val task = card.task ?: return
+        scope.launch {
+            withContext(Dispatchers.IO) { source.remove(task.id) }
+            if (cards.isEmpty()) onClose()
+        }
+    }
+
+    val view = LocalView.current
+
+    fun open(
+        card: RecentCard,
+        bounds: Rect?,
+    ) {
+        val task = card.task
+        if (task == null) {
+            card.hit?.open(runtime)
+            onOpened()
+            return
+        }
+        val options = bounds?.let { scaleUp(view, it) }
+        scope.launch {
+            val opened = withContext(Dispatchers.IO) { source.open(task.id, options) }
+            if (!opened) runtime.androidApps.open(task.component, null)
+            onOpened()
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.background)
+            .clickable(onClick = onClose)
+            .safeDrawingPadding(),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { PanelTitle(stringResource(R.string.recents_title)) }
+                if (access == TasksAccess.Ready && cards.isNotEmpty()) {
+                    BracketAction(stringResource(R.string.recents_clear_all), Palette.accent) {
+                        val all = cards.toList()
+                        cards.clear()
+                        scope.launch {
+                            withContext(Dispatchers.IO) { all.forEach { card -> card.task?.let { source.remove(it.id) } } }
+                            onClose()
+                        }
+                    }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (loaded && cards.isEmpty()) {
+                    BasicText(stringResource(R.string.recents_empty), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item))
+                } else {
+                    Cards(cards, source, removable = access == TasksAccess.Ready, onOpen = ::open, onRemove = ::remove)
+                }
+            }
+            AccessNote(runtime, access)
+        }
+    }
+}
+
+private fun scaleUp(
+    view: View,
+    bounds: Rect,
+): Bundle =
+    ActivityOptions
+        .makeScaleUpAnimation(view, bounds.left.toInt(), bounds.top.toInt(), bounds.width.toInt(), bounds.height.toInt())
+        .toBundle()
+
+private fun taskCard(
+    runtime: Runtime,
+    context: Context,
+    task: RecentTask,
+): RecentCard {
+    val app = runtime.androidApps.apps.firstOrNull { it.component == task.component } ?: runtime.androidApps.apps.firstOrNull { it.component.packageName == task.packageName }
+    val label = task.label ?: app?.label ?: packageLabel(context, task.component)
+    return RecentCard("t:${task.id}", label, app?.let { runtime.androidApps.icons[it.key] }, task = task)
+}
+
+private fun packageLabel(
+    context: Context,
+    component: ComponentName,
+): String =
+    runCatching {
+        val pm = context.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(component.packageName, 0)).toString()
+    }.getOrDefault(component.packageName)
+
+@Composable
+private fun Cards(
+    cards: List<RecentCard>,
+    source: TaskSource,
+    removable: Boolean,
+    onOpen: (RecentCard, Rect?) -> Unit,
+    onRemove: (RecentCard) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val cardWidth = minOf(maxWidth * 0.62f, 360.dp)
+        val side = (maxWidth - cardWidth) / 2
+        val listState = rememberLazyListState()
+        LazyRow(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = side),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            itemsIndexed(cards, key = { _, card -> card.key }) { _, card ->
+                Card(card, source, cardWidth, maxHeight, removable, onOpen, onRemove, Modifier.animateItem())
+            }
+        }
+    }
+}
+
+@Composable
+private fun Card(
+    card: RecentCard,
+    source: TaskSource,
+    width: Dp,
+    maxHeight: Dp,
+    removable: Boolean,
+    onOpen: (RecentCard, Rect?) -> Unit,
+    onRemove: (RecentCard) -> Unit,
+    modifier: Modifier,
+) {
+    val density = LocalDensity.current
+    val screen = LocalConfiguration.current
+    val aspect = screen.screenHeightDp.toFloat() / screen.screenWidthDp.coerceAtLeast(1)
+    LaunchedEffect(card) {
+        val task = card.task ?: return@LaunchedEffect
+        if (card.snapshot == null) card.snapshot = withContext(Dispatchers.IO) { source.snapshot(task.id) }?.asImageBitmap()
+    }
+    val pictureHeight = minOf(width * aspect, maxHeight - 48.dp)
+    val offset = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var bounds by remember { mutableStateOf<Rect?>(null) }
+    val dismissAt = with(density) { 160.dp.toPx() }
+    val removeLabel = stringResource(R.string.recents_remove)
+
+    fun dismiss() {
+        scope.launch {
+            offset.animateTo(-with(density) { (pictureHeight + 96.dp).toPx() })
+            onRemove(card)
+        }
+    }
+
+    Column(
+        modifier
+            .width(width)
+            .graphicsLayer {
+                translationY = offset.value
+                alpha = 1f - (abs(offset.value) / (dismissAt * 2.5f)).coerceIn(0f, 0.8f)
+            }.then(
+                if (removable) {
+                    Modifier
+                        .draggable(
+                            orientation = Orientation.Vertical,
+                            state = rememberDraggableState { dy -> scope.launch { offset.snapTo((offset.value + dy).coerceAtMost(0f)) } },
+                            onDragStopped = { velocity ->
+                                if (offset.value < -dismissAt || velocity < -2000f) dismiss() else offset.animateTo(0f)
+                            },
+                        ).semantics { customActions = listOf(CustomAccessibilityAction(removeLabel) { dismiss(); true }) }
+                        .onKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && (event.key == Key.Delete || event.key == Key.Backspace)) {
+                                dismiss()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            card.icon?.let { Image(it, null, Modifier.size(22.dp)) }
+            BasicText(
+                card.label,
+                Modifier.padding(start = 8.dp),
+                style = Mono.copy(fontSize = TextSize.Item),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(pictureHeight)
+                .frame(LauncherStyle.borderWidth, LauncherStyle.tileBorder, Palette.surface, radius = 16.dp)
+                .onGloballyPositioned { bounds = it.boundsInWindow() }
+                .clickable { onOpen(card, bounds) },
+            contentAlignment = Alignment.Center,
+        ) {
+            val snapshot = card.snapshot
+            if (snapshot != null) {
+                Image(snapshot, card.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+            } else if (card.icon != null) {
+                Image(card.icon, card.label, Modifier.size(64.dp))
+            } else {
+                BasicText(card.label.take(1).uppercase(), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Title))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccessNote(
+    runtime: Runtime,
+    access: TasksAccess,
+) {
+    val context = LocalContext.current
+    val (note, action) =
+        when (access) {
+            TasksAccess.Ready -> return
+            TasksAccess.Unsupported -> stringResource(R.string.recents_unsupported) to null
+            TasksAccess.NotInstalled ->
+                stringResource(R.string.recents_no_shizuku) to
+                    (stringResource(R.string.recents_get_shizuku) to { context.openUrl(SHIZUKU_URL); Unit })
+            TasksAccess.NotRunning ->
+                stringResource(R.string.recents_not_running) to
+                    shizukuApp(context)?.let { app ->
+                        stringResource(R.string.recents_open_shizuku) to {
+                            runCatching { context.startActivity(Intent().setComponent(app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            Unit
+                        }
+                    }
+            TasksAccess.NeedsPermission -> stringResource(R.string.recents_needs_permission) to (stringResource(R.string.recents_allow) to runtime.tasks::requestPermission)
+            is TasksAccess.Failed -> stringResource(R.string.recents_failed, access.reason) to null
+        }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(16.dp)
+            .frame(LauncherStyle.borderWidth, LauncherStyle.tileBorder, Palette.background, radius = 12.dp)
+            .clickable(enabled = false) {}
+            .padding(12.dp),
+    ) {
+        BasicText(note, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+        if (action != null) {
+            Spacer(Modifier.height(4.dp))
+            BracketAction(action.first, Palette.accent, onClick = action.second)
+        }
+    }
+}
+
+private const val SHIZUKU_URL = "https://shizuku.rikka.app/download/"

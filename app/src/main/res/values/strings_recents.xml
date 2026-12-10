@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The recent apps screen (recents/RecentsScreen.kt). -->
+    <string name="recents_title">recent apps</string>
+    <!-- The Quick Settings tile and the shortcut that open it, shown by Android, so capitalized. -->
+    <string name="recents_tile">Recent apps</string>
+    <string name="recents_clear_all">clear all</string>
+    <string name="recents_empty">nothing open</string>
+    <!-- A screen reader's action on a card; swiping it up does the same. -->
+    <string name="recents_remove">remove from recents</string>
+    <string name="recents_unsupported">this build lists the apps you opened from the launcher. the launcher from GitHub or F-Droid shows every open app with a screenshot, through Shizuku</string>
+    <string name="recents_no_shizuku">screenshots and closing apps need Shizuku, a free app that gives the launcher adb\'s access to recent apps. until then, this lists the apps you opened from the launcher</string>
+    <string name="recents_get_shizuku">get Shizuku</string>
+    <string name="recents_not_running">Shizuku isn\'t running. start it in Shizuku with wireless debugging, again after each restart. on Xiaomi phones, also turn on USB debugging (security settings) in developer options</string>
+    <string name="recents_open_shizuku">open Shizuku</string>
+    <string name="recents_needs_permission">allow the launcher to use Shizuku, to show your open apps with screenshots and close them</string>
+    <string name="recents_allow">allow</string>
+    <!-- %1$s is Android's error, in English. -->
+    <string name="recents_failed">android refused the recent apps: %1$s</string>
+</resources>

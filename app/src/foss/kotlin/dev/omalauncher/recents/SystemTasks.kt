@@ -1,0 +1,214 @@
+package dev.omalauncher.recents
+
+import android.annotation.SuppressLint
+import android.app.ActivityManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ColorSpace
+import android.hardware.HardwareBuffer
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Process
+import android.util.Log
+import androidx.annotation.WorkerThread
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.graphics.scale
+import java.lang.reflect.Method
+import org.lsposed.hiddenapibypass.HiddenApiBypass
+import rikka.shizuku.Shizuku
+import rikka.shizuku.ShizukuBinderWrapper
+import rikka.shizuku.SystemServiceHelper
+
+/** Android's task service, called through Shizuku with adb's permissions. */
+class SystemTasks(
+    private val context: Context,
+) : TaskSource {
+    override var access by mutableStateOf<TasksAccess>(TasksAccess.NotRunning)
+        private set
+
+    private var service: Any? = null
+
+    private val received = Shizuku.OnBinderReceivedListener { refreshAccess() }
+    private val dead =
+        Shizuku.OnBinderDeadListener {
+            service = null
+            refreshAccess()
+        }
+    private val answered = Shizuku.OnRequestPermissionResultListener { _, _ -> refreshAccess() }
+
+    init {
+        Shizuku.addBinderReceivedListenerSticky(received)
+        Shizuku.addBinderDeadListener(dead)
+        Shizuku.addRequestPermissionResultListener(answered)
+        refreshAccess()
+    }
+
+    override fun refreshAccess() {
+        access =
+            when {
+                !installed() -> TasksAccess.NotInstalled
+                !Shizuku.pingBinder() -> TasksAccess.NotRunning
+                Shizuku.isPreV11() -> TasksAccess.Failed("Shizuku before v11")
+                Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED -> TasksAccess.NeedsPermission
+                else -> TasksAccess.Ready
+            }
+        Log.i(TAG, "access $access, Shizuku ${if (Shizuku.pingBinder()) "v${Shizuku.getVersion()} uid ${Shizuku.getUid()}" else "not running"}")
+    }
+
+    private fun installed() = runCatching { context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0) }.isSuccess || Shizuku.pingBinder()
+
+    override fun requestPermission() {
+        if (Shizuku.pingBinder()) Shizuku.requestPermission(PERMISSION_REQUEST)
+    }
+
+    @SuppressLint("PrivateApi")
+    @WorkerThread
+    private fun service(): Any {
+        service?.let { return it }
+        HiddenApiBypass.addHiddenApiExemptions("")
+        val binder: IBinder = SystemServiceHelper.getSystemService("activity_task") ?: error("no activity_task service")
+        val stub = Class.forName("android.app.IActivityTaskManager\$Stub")
+        val made = stub.getMethod("asInterface", IBinder::class.java).invoke(null, ShizukuBinderWrapper(binder)) ?: error("no IActivityTaskManager")
+        Log.i(TAG, "getTaskSnapshot: ${made.javaClass.methods.filter { it.name == "getTaskSnapshot" }.joinToString { it.parameterTypes.joinToString(prefix = "(", postfix = ")") { p -> p.simpleName } }}")
+        service = made
+        return made
+    }
+
+    private fun method(
+        name: String,
+        vararg params: Class<*>,
+    ): Method = service().javaClass.getMethod(name, *params)
+
+    @WorkerThread
+    override fun tasks(limit: Int): List<RecentTask> =
+        call("getRecentTasks", emptyList()) {
+            val slice = method("getRecentTasks", Int::class.java, Int::class.java, Int::class.java).invoke(service(), limit, RECENT_IGNORE_UNAVAILABLE, myUserId())
+            @Suppress("UNCHECKED_CAST")
+            val list = slice?.javaClass?.getMethod("getList")?.invoke(slice) as? List<ActivityManager.RecentTaskInfo> ?: emptyList()
+            list.mapNotNull(::toTask).also { Log.i(TAG, "getRecentTasks: ${list.size} tasks, ${it.count { t -> !t.home }} not home") }
+        }
+
+    private fun toTask(info: ActivityManager.RecentTaskInfo): RecentTask? {
+        val base = info.baseIntent
+        val component = base?.component ?: info.baseActivity ?: info.topActivity ?: return null
+        val label = info.taskDescription?.label?.takeIf { it.isNotBlank() }
+        return RecentTask(
+            id = info.taskId,
+            packageName = component.packageName,
+            className = component.className,
+            label = label,
+            userId = userIdOf(info),
+            home = base?.hasCategory(Intent.CATEGORY_HOME) == true,
+        )
+    }
+
+    private fun userIdOf(info: ActivityManager.RecentTaskInfo): Int =
+        runCatching { info.javaClass.getField("userId").getInt(info) }.getOrDefault(myUserId())
+
+    @WorkerThread
+    override fun snapshot(taskId: Int): Bitmap? =
+        call("getTaskSnapshot", null) {
+            val snapshot = takeSnapshot(taskId, lowResolution = true) ?: takeSnapshot(taskId, lowResolution = false) ?: return@call null
+            toBitmap(snapshot)
+        }
+
+    private fun takeSnapshot(
+        taskId: Int,
+        lowResolution: Boolean,
+    ): Any? {
+        val candidates = service().javaClass.methods.filter { it.name == "getTaskSnapshot" }.sortedBy { it.parameterCount }
+        for (m in candidates) {
+            val types = m.parameterTypes
+            if (types.isEmpty() || types[0] != Int::class.java || types.drop(1).any { it != Boolean::class.java }) continue
+            val flags: List<Any> = types.drop(1).mapIndexed { i, _ -> i == 0 && lowResolution }
+            return m.invoke(service(), *(listOf<Any>(taskId) + flags).toTypedArray())
+        }
+        error("no getTaskSnapshot(int, boolean…)")
+    }
+
+    private fun toBitmap(snapshot: Any): Bitmap? {
+        val type = snapshot.javaClass
+        val colorSpace = runCatching { type.getMethod("getColorSpace").invoke(snapshot) as? ColorSpace }.getOrNull() ?: ColorSpace.get(ColorSpace.Named.SRGB)
+        val hardware =
+            runCatching { type.getMethod("getHardwareBuffer").invoke(snapshot) as? HardwareBuffer }.getOrNull()
+                ?: runCatching { graphicBufferToHardware(type.getMethod("getSnapshot").invoke(snapshot)) }.getOrNull()
+                ?: return null
+        return try {
+            val wrapped = Bitmap.wrapHardwareBuffer(hardware, colorSpace) ?: return null
+            val soft = wrapped.copy(Bitmap.Config.ARGB_8888, false)
+            wrapped.recycle()
+            soft?.let(::shrink)
+        } finally {
+            hardware.close()
+        }
+    }
+
+    private fun graphicBufferToHardware(graphicBuffer: Any?): HardwareBuffer? {
+        graphicBuffer ?: return null
+        val create = HardwareBuffer::class.java.getDeclaredMethod("createFromGraphicBuffer", graphicBuffer.javaClass)
+        return create.invoke(null, graphicBuffer) as? HardwareBuffer
+    }
+
+    private fun shrink(bitmap: Bitmap): Bitmap {
+        if (bitmap.width <= MAX_SNAPSHOT_WIDTH) return bitmap
+        val height = bitmap.height * MAX_SNAPSHOT_WIDTH / bitmap.width
+        return bitmap.scale(MAX_SNAPSHOT_WIDTH, height).also { if (it !== bitmap) bitmap.recycle() }
+    }
+
+    @WorkerThread
+    override fun open(
+        taskId: Int,
+        options: Bundle?,
+    ): Boolean =
+        call("startActivityFromRecents", false) {
+            val result = method("startActivityFromRecents", Int::class.java, Bundle::class.java).invoke(service(), taskId, options) as Int
+            Log.i(TAG, "startActivityFromRecents($taskId): $result")
+            result >= 0
+        }
+
+    @WorkerThread
+    override fun remove(taskId: Int): Boolean =
+        call("removeTask", false) {
+            val removed = method("removeTask", Int::class.java).invoke(service(), taskId) as Boolean
+            Log.i(TAG, "removeTask($taskId): $removed")
+            removed
+        }
+
+    private inline fun <T> call(
+        name: String,
+        fallback: T,
+        block: () -> T,
+    ): T {
+        if (access != TasksAccess.Ready) return fallback
+        return try {
+            block()
+        } catch (e: Throwable) {
+            val cause = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
+            Log.w(TAG, "$name failed on Android ${Build.VERSION.SDK_INT} (${Build.MANUFACTURER} ${Build.DISPLAY})", cause)
+            if (cause is SecurityException) access = TasksAccess.Failed("$name: ${cause.message}")
+            fallback
+        }
+    }
+
+    private fun myUserId() = Process.myUid() / PER_USER_RANGE
+
+    companion object {
+        private const val TAG = "Recents"
+        const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+        private const val PERMISSION_REQUEST = 7311
+        private const val RECENT_IGNORE_UNAVAILABLE = 0x0002
+        private const val PER_USER_RANGE = 100000
+        private const val MAX_SNAPSHOT_WIDTH = 540
+    }
+}
+
+fun taskSource(context: Context): TaskSource = SystemTasks(context.applicationContext)
+
+fun shizukuApp(context: Context): ComponentName? =
+    context.packageManager.getLaunchIntentForPackage(SystemTasks.SHIZUKU_PACKAGE)?.component
