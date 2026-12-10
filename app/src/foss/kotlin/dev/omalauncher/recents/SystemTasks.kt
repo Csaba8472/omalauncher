@@ -33,11 +33,13 @@ class SystemTasks(
         private set
 
     private var service: Any? = null
+    private var snapshotManager: Any? = null
 
     private val received = Shizuku.OnBinderReceivedListener { refreshAccess() }
     private val dead =
         Shizuku.OnBinderDeadListener {
             service = null
+            snapshotManager = null
             refreshAccess()
         }
     private val answered = Shizuku.OnRequestPermissionResultListener { _, _ -> refreshAccess() }
@@ -75,7 +77,6 @@ class SystemTasks(
         val binder: IBinder = SystemServiceHelper.getSystemService("activity_task") ?: error("no activity_task service")
         val stub = Class.forName("android.app.IActivityTaskManager\$Stub")
         val made = stub.getMethod("asInterface", IBinder::class.java).invoke(null, ShizukuBinderWrapper(binder)) ?: error("no IActivityTaskManager")
-        Log.i(TAG, "getTaskSnapshot: ${made.javaClass.methods.filter { it.name == "getTaskSnapshot" }.joinToString { it.parameterTypes.joinToString(prefix = "(", postfix = ")") { p -> p.simpleName } }}")
         service = made
         return made
     }
@@ -114,39 +115,73 @@ class SystemTasks(
     @WorkerThread
     override fun snapshot(taskId: Int): Bitmap? =
         call("getTaskSnapshot", null) {
-            val snapshot = takeSnapshot(taskId, lowResolution = true) ?: takeSnapshot(taskId, lowResolution = false) ?: return@call null
-            toBitmap(snapshot)
+            for (resolution in RESOLUTIONS) {
+                val snapshot = takeSnapshot(taskId, resolution)
+                val bitmap = snapshot?.let(::toBitmap)
+                if (bitmap != null) return@call bitmap
+                Log.i(TAG, "getTaskSnapshot($taskId, resolution $resolution): ${if (snapshot == null) "none" else "no pixels"}")
+            }
+            null
         }
 
     private fun takeSnapshot(
         taskId: Int,
-        lowResolution: Boolean,
+        resolution: Int,
     ): Any? {
+        val lowResolution = resolution == RESOLUTION_LOW
         val candidates = service().javaClass.methods.filter { it.name == "getTaskSnapshot" }.sortedBy { it.parameterCount }
         for (m in candidates) {
             val types = m.parameterTypes
             if (types.isEmpty() || types[0] != Int::class.java || types.drop(1).any { it != Boolean::class.java }) continue
+            if (resolution == RESOLUTION_ANY) return null
             val flags: List<Any> = types.drop(1).mapIndexed { i, _ -> i == 0 && lowResolution }
             return m.invoke(service(), *(listOf<Any>(taskId) + flags).toTypedArray())
         }
-        error("no getTaskSnapshot(int, boolean…)")
+        val manager = snapshotManager() ?: error("no getTaskSnapshot(int, boolean…) and no getTaskSnapshotManager()")
+        val get = manager.javaClass.getMethod("getTaskSnapshot", Int::class.java, Long::class.java, Int::class.java)
+        return get.invoke(manager, taskId, NO_CAPTURE_TIME, resolution)
+    }
+
+    /** Android 17 moved task snapshots to ITaskSnapshotManager, which IActivityTaskManager hands out. */
+    @SuppressLint("PrivateApi")
+    private fun snapshotManager(): Any? {
+        snapshotManager?.let { return it }
+        val getter = service().javaClass.methods.firstOrNull { it.name == "getTaskSnapshotManager" && it.parameterCount == 0 } ?: return null
+        val direct = getter.invoke(service()) ?: return null
+        val binder = direct.javaClass.getMethod("asBinder").invoke(direct) as IBinder
+        val stub = Class.forName("android.window.ITaskSnapshotManager\$Stub")
+        val made = stub.getMethod("asInterface", IBinder::class.java).invoke(null, ShizukuBinderWrapper(binder))
+        Log.i(TAG, "using ITaskSnapshotManager")
+        snapshotManager = made
+        return made
     }
 
     private fun toBitmap(snapshot: Any): Bitmap? {
         val type = snapshot.javaClass
+        val wrap = type.methods.firstOrNull { it.name == "wrapToBitmap" && it.parameterCount == 0 }
+        if (wrap != null) {
+            return try {
+                (wrap.invoke(snapshot) as? Bitmap)?.let(::softCopy)
+            } finally {
+                runCatching { type.getMethod("closeBuffer").invoke(snapshot) }
+            }
+        }
         val colorSpace = runCatching { type.getMethod("getColorSpace").invoke(snapshot) as? ColorSpace }.getOrNull() ?: ColorSpace.get(ColorSpace.Named.SRGB)
         val hardware =
             runCatching { type.getMethod("getHardwareBuffer").invoke(snapshot) as? HardwareBuffer }.getOrNull()
                 ?: runCatching { graphicBufferToHardware(type.getMethod("getSnapshot").invoke(snapshot)) }.getOrNull()
                 ?: return null
         return try {
-            val wrapped = Bitmap.wrapHardwareBuffer(hardware, colorSpace) ?: return null
-            val soft = wrapped.copy(Bitmap.Config.ARGB_8888, false)
-            wrapped.recycle()
-            soft?.let(::shrink)
+            Bitmap.wrapHardwareBuffer(hardware, colorSpace)?.let(::softCopy)
         } finally {
             hardware.close()
         }
+    }
+
+    private fun softCopy(wrapped: Bitmap): Bitmap? {
+        val soft = wrapped.copy(Bitmap.Config.ARGB_8888, false)
+        wrapped.recycle()
+        return soft?.let(::shrink)
     }
 
     private fun graphicBufferToHardware(graphicBuffer: Any?): HardwareBuffer? {
@@ -205,6 +240,11 @@ class SystemTasks(
         private const val RECENT_IGNORE_UNAVAILABLE = 0x0002
         private const val PER_USER_RANGE = 100000
         private const val MAX_SNAPSHOT_WIDTH = 540
+        private const val NO_CAPTURE_TIME = -1L
+        private const val RESOLUTION_HIGH = 1
+        private const val RESOLUTION_LOW = 2
+        private const val RESOLUTION_ANY = 3
+        private val RESOLUTIONS = listOf(RESOLUTION_LOW, RESOLUTION_ANY, RESOLUTION_HIGH)
     }
 }
 

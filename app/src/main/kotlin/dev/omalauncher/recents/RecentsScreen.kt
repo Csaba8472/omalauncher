@@ -63,6 +63,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.MainActivity
 import dev.omalauncher.R
@@ -114,9 +115,8 @@ internal fun RecentsScreen(
     LaunchedEffect(reloads, access) {
         val fresh =
             if (access == TasksAccess.Ready) {
-                val tasks = withContext(Dispatchers.IO) { source.tasks(MAX_TASKS) }
                 val hidden = setOf(RecentsActivity::class.java.name, MainActivity::class.java.name)
-                shownTasks(tasks, context.packageName, hidden).map { task -> taskCard(runtime, context, task) }
+                withContext(Dispatchers.IO) { shownTasks(source.tasks(MAX_TASKS), context.packageName, hidden).map { task -> taskCard(runtime, context, task) } }
             } else {
                 recentApps(runtime, MAX_APPS).map { hit -> RecentCard(hit.key, hit.label, hit.icons(runtime).first, hit = hit) }
             }
@@ -202,8 +202,18 @@ private fun taskCard(
 ): RecentCard {
     val app = runtime.androidApps.apps.firstOrNull { it.component == task.component } ?: runtime.androidApps.apps.firstOrNull { it.component.packageName == task.packageName }
     val label = task.label ?: app?.label ?: packageLabel(context, task.component)
-    return RecentCard("t:${task.id}", label, app?.let { runtime.androidApps.icons[it.key] }, task = task)
+    val icon = app?.let { runtime.androidApps.icons[it.key] } ?: packageIcon(context, task.packageName)
+    return RecentCard("t:${task.id}", label, icon, task = task)
 }
+
+private fun packageIcon(
+    context: Context,
+    packageName: String,
+): ImageBitmap? =
+    runCatching {
+        val size = (48 * context.resources.displayMetrics.density).toInt()
+        context.packageManager.getApplicationIcon(packageName).toBitmap(size, size).asImageBitmap()
+    }.getOrNull()
 
 private fun packageLabel(
     context: Context,
@@ -226,6 +236,7 @@ private fun Cards(
         val cardWidth = minOf(maxWidth * 0.62f, 360.dp)
         val side = (maxWidth - cardWidth) / 2
         val listState = rememberLazyListState()
+        LaunchedEffect(cards.firstOrNull()?.key) { listState.scrollToItem(0) }
         LazyRow(
             state = listState,
             modifier = Modifier.fillMaxSize(),
