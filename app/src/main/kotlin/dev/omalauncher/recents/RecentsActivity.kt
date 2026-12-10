@@ -2,6 +2,7 @@ package dev.omalauncher.recents
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.getValue
@@ -18,6 +19,12 @@ class RecentsActivity : InstantActivity() {
             setResult(RESULT_OK, shortcutResult())
             finish()
             return
+        }
+        if (Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
         }
         runtime.start()
         setInstantContent {

@@ -88,12 +88,15 @@ import kotlinx.coroutines.withContext
 internal class RecentCard(
     val key: String,
     val label: String,
-    val icon: ImageBitmap?,
+    icon: ImageBitmap?,
     val task: RecentTask? = null,
     val hit: AppHit? = null,
 ) {
+    var icon by mutableStateOf(icon)
     var snapshot by mutableStateOf<ImageBitmap?>(null)
 }
+
+private val shownLast = mutableListOf<RecentCard>()
 
 private const val MAX_TASKS = 24
 private const val MAX_APPS = 12
@@ -108,21 +111,26 @@ internal fun RecentsScreen(
     val context = LocalContext.current
     val source = runtime.tasks
     val access = source.access
-    val cards = remember { mutableStateListOf<RecentCard>() }
-    var loaded by remember { mutableStateOf(false) }
+    val cards = remember { mutableStateListOf<RecentCard>().apply { if (access == TasksAccess.Ready) addAll(shownLast) } }
+    var loaded by remember { mutableStateOf(cards.isNotEmpty()) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(reloads, access) {
         val fresh =
             if (access == TasksAccess.Ready) {
                 val hidden = setOf(RecentsActivity::class.java.name, MainActivity::class.java.name)
-                withContext(Dispatchers.IO) { shownTasks(source.tasks(MAX_TASKS), context.packageName, hidden).map { task -> taskCard(runtime, context, task) } }
+                val known = cards.associateBy { it.key }
+                withContext(Dispatchers.IO) {
+                    shownTasks(source.tasks(MAX_TASKS), context.packageName, hidden).map { task -> known[taskKey(task)] ?: taskCard(runtime, context, task) }
+                }
             } else {
                 recentApps(runtime, MAX_APPS).map { hit -> RecentCard(hit.key, hit.label, hit.icons(runtime).first, hit = hit) }
             }
         cards.clear()
         cards += fresh
         loaded = true
+        shownLast.clear()
+        if (access == TasksAccess.Ready) shownLast += fresh
     }
 
     fun remove(card: RecentCard) {
@@ -179,7 +187,7 @@ internal fun RecentsScreen(
                 if (loaded && cards.isEmpty()) {
                     BasicText(stringResource(R.string.recents_empty), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item))
                 } else {
-                    Cards(cards, source, removable = access == TasksAccess.Ready, onOpen = ::open, onRemove = ::remove)
+                    Cards(cards, source, reloads, removable = access == TasksAccess.Ready, onOpen = ::open, onRemove = ::remove)
                 }
             }
             AccessNote(runtime, access)
@@ -202,9 +210,10 @@ private fun taskCard(
 ): RecentCard {
     val app = runtime.androidApps.apps.firstOrNull { it.component == task.component } ?: runtime.androidApps.apps.firstOrNull { it.component.packageName == task.packageName }
     val label = task.label ?: app?.label ?: packageLabel(context, task.component)
-    val icon = app?.let { runtime.androidApps.icons[it.key] } ?: packageIcon(context, task.packageName)
-    return RecentCard("t:${task.id}", label, icon, task = task)
+    return RecentCard(taskKey(task), label, app?.let { runtime.androidApps.icons[it.key] }, task = task)
 }
+
+private fun taskKey(task: RecentTask) = "t:${task.id}"
 
 private fun packageIcon(
     context: Context,
@@ -228,6 +237,7 @@ private fun packageLabel(
 private fun Cards(
     cards: List<RecentCard>,
     source: TaskSource,
+    reloads: Int,
     removable: Boolean,
     onOpen: (RecentCard, Rect?) -> Unit,
     onRemove: (RecentCard) -> Unit,
@@ -245,7 +255,7 @@ private fun Cards(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             itemsIndexed(cards, key = { _, card -> card.key }) { _, card ->
-                Card(card, source, cardWidth, maxHeight, removable, onOpen, onRemove, Modifier.animateItem())
+                Card(card, source, reloads, cardWidth, maxHeight, removable, onOpen, onRemove, Modifier.animateItem())
             }
         }
     }
@@ -255,6 +265,7 @@ private fun Cards(
 private fun Card(
     card: RecentCard,
     source: TaskSource,
+    reloads: Int,
     width: Dp,
     maxHeight: Dp,
     removable: Boolean,
@@ -265,9 +276,11 @@ private fun Card(
     val density = LocalDensity.current
     val screen = LocalConfiguration.current
     val aspect = screen.screenHeightDp.toFloat() / screen.screenWidthDp.coerceAtLeast(1)
-    LaunchedEffect(card) {
+    val context = LocalContext.current
+    LaunchedEffect(card, reloads) {
         val task = card.task ?: return@LaunchedEffect
-        if (card.snapshot == null) card.snapshot = withContext(Dispatchers.IO) { source.snapshot(task.id) }?.asImageBitmap()
+        withContext(Dispatchers.IO) { source.snapshot(task.id) }?.let { card.snapshot = it.asImageBitmap() }
+        if (card.icon == null) card.icon = withContext(Dispatchers.IO) { packageIcon(context, task.packageName) }
     }
     val pictureHeight = minOf(width * aspect, maxHeight - 48.dp)
     val offset = remember { Animatable(0f) }
@@ -332,10 +345,11 @@ private fun Card(
             contentAlignment = Alignment.Center,
         ) {
             val snapshot = card.snapshot
+            val icon = card.icon
             if (snapshot != null) {
                 Image(snapshot, card.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-            } else if (card.icon != null) {
-                Image(card.icon, card.label, Modifier.size(64.dp))
+            } else if (icon != null) {
+                Image(icon, card.label, Modifier.size(64.dp))
             } else {
                 BasicText(card.label.take(1).uppercase(), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Title))
             }

@@ -18,7 +18,6 @@ import androidx.annotation.WorkerThread
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.graphics.scale
 import java.lang.reflect.Method
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
@@ -161,7 +160,7 @@ class SystemTasks(
         val wrap = type.methods.firstOrNull { it.name == "wrapToBitmap" && it.parameterCount == 0 }
         if (wrap != null) {
             return try {
-                (wrap.invoke(snapshot) as? Bitmap)?.let(::softCopy)
+                wrap.invoke(snapshot) as? Bitmap
             } finally {
                 runCatching { type.getMethod("closeBuffer").invoke(snapshot) }
             }
@@ -172,28 +171,16 @@ class SystemTasks(
                 ?: runCatching { graphicBufferToHardware(type.getMethod("getSnapshot").invoke(snapshot)) }.getOrNull()
                 ?: return null
         return try {
-            Bitmap.wrapHardwareBuffer(hardware, colorSpace)?.let(::softCopy)
+            Bitmap.wrapHardwareBuffer(hardware, colorSpace)
         } finally {
             hardware.close()
         }
-    }
-
-    private fun softCopy(wrapped: Bitmap): Bitmap? {
-        val soft = wrapped.copy(Bitmap.Config.ARGB_8888, false)
-        wrapped.recycle()
-        return soft?.let(::shrink)
     }
 
     private fun graphicBufferToHardware(graphicBuffer: Any?): HardwareBuffer? {
         graphicBuffer ?: return null
         val create = HardwareBuffer::class.java.getDeclaredMethod("createFromGraphicBuffer", graphicBuffer.javaClass)
         return create.invoke(null, graphicBuffer) as? HardwareBuffer
-    }
-
-    private fun shrink(bitmap: Bitmap): Bitmap {
-        if (bitmap.width <= MAX_SNAPSHOT_WIDTH) return bitmap
-        val height = bitmap.height * MAX_SNAPSHOT_WIDTH / bitmap.width
-        return bitmap.scale(MAX_SNAPSHOT_WIDTH, height).also { if (it !== bitmap) bitmap.recycle() }
     }
 
     @WorkerThread
@@ -239,7 +226,6 @@ class SystemTasks(
         private const val PERMISSION_REQUEST = 7311
         private const val RECENT_IGNORE_UNAVAILABLE = 0x0002
         private const val PER_USER_RANGE = 100000
-        private const val MAX_SNAPSHOT_WIDTH = 540
         private const val NO_CAPTURE_TIME = -1L
         private const val RESOLUTION_HIGH = 1
         private const val RESOLUTION_LOW = 2
