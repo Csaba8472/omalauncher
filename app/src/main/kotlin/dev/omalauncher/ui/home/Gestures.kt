@@ -73,6 +73,10 @@ class Gestures(
         get() = LauncherStyle.style[Style.DOUBLE_TAP]
         set(choice) = style.update { it.with(Style.DOUBLE_TAP, choice) }
 
+    var homeButton: String
+        get() = LauncherStyle.style[Style.HOME_BUTTON]
+        set(choice) = style.update { it.with(Style.HOME_BUTTON, choice) }
+
     val canLock: Boolean get() = ScreenLock.declared(context)
 
     fun forget(panel: String) {
@@ -93,6 +97,8 @@ class Gestures(
     companion object {
         const val NONE = "none"
         const val LOCK = "lock"
+        const val RECENTS = "recents"
+        const val PAGE = "page"
         private const val OLD_SWIPE_UP = "gesture_swipe_up"
         private const val MOVED = "gestures_in_style"
     }
@@ -104,6 +110,7 @@ internal fun Runtime.gestureLabel(choice: String) =
     when {
         choice == Gestures.NONE -> gestures.context.getString(R.string.gestures_nothing)
         choice == Gestures.LOCK && gestures.canLock -> gestures.context.getString(R.string.gestures_lock)
+        choice == Gestures.RECENTS -> gestures.context.getString(R.string.gestures_recents)
         else -> widgets.panels().firstOrNull { it.file.name == choice }?.let(::panelName) ?: choice.removeSuffix(".owl")
     }
 
@@ -122,6 +129,7 @@ internal fun Runtime.doubleTapAction(
     return when {
         choice == Gestures.NONE -> null
         choice == Gestures.LOCK -> if (gestures.canLock) ({ if (!ScreenLock.lock()) onLockOff() }) else null
+        choice == Gestures.RECENTS -> ({ openRecents() })
         else -> ({ panelOf(choice)?.let(state::openPull) })
     }
 }
@@ -191,6 +199,10 @@ internal fun Modifier.homeSwipe(
                         when {
                             state.drawer.value > 0f -> HomeDrag.Drawer
                             dy < 0f && gestures.swipeUp != Gestures.NONE -> HomeDrag.Drawer
+                            dy > 0f && gestures.swipeDown == Gestures.RECENTS -> {
+                                runtime.openRecents()
+                                HomeDrag.Ignored
+                            }
                             dy > 0f -> runtime.panelOf(gestures.swipeDown)?.let { name -> state.pulled = name; HomeDrag.Pull } ?: HomeDrag.Ignored
                             else -> HomeDrag.Ignored
                         }
@@ -268,17 +280,24 @@ fun GesturesScreen(
     val gestures = runtime.gestures
     val panels = runtime.widgets.panels().map { it.file.name to runtime.panelName(it).let { name -> if (it.program == null) stringResource(R.string.gestures_has_errors, name) else name } }
     val nothing = Gestures.NONE to stringResource(R.string.gestures_nothing)
+    val recents = Gestures.RECENTS to stringResource(R.string.gestures_recents)
     OverlayPanel(stringResource(R.string.gestures_title), onDismiss, contentWidth = ReadingWidth) {
         GestureRow(stringResource(R.string.gestures_swipe_up), panels + listOf(nothing), gestures.swipeUp) { gestures.swipeUp = it }
         EditPanel(runtime, gestures.swipeUp, onAgent, onShare)
         Spacer(Modifier.height(8.dp))
-        GestureRow(stringResource(R.string.gestures_swipe_down), listOf(nothing) + panels, gestures.swipeDown) { gestures.swipeDown = it }
+        GestureRow(stringResource(R.string.gestures_swipe_down), listOf(nothing, recents) + panels, gestures.swipeDown) { gestures.swipeDown = it }
         EditPanel(runtime, gestures.swipeDown, onAgent, onShare)
         Spacer(Modifier.height(8.dp))
         val lock = if (gestures.canLock) listOf(Gestures.LOCK to stringResource(R.string.gestures_lock)) else emptyList()
-        GestureRow(stringResource(R.string.gestures_double_tap), listOf(nothing) + lock + panels, gestures.doubleTap) { gestures.doubleTap = it }
+        GestureRow(stringResource(R.string.gestures_double_tap), listOf(nothing) + lock + listOf(recents) + panels, gestures.doubleTap) { gestures.doubleTap = it }
         if (gestures.doubleTap == Gestures.LOCK && gestures.canLock) ScreenLockRow(gestures.context)
         EditPanel(runtime, gestures.doubleTap, onAgent, onShare)
+        Spacer(Modifier.height(8.dp))
+        GestureRow(
+            stringResource(R.string.gestures_home_button),
+            listOf(Gestures.PAGE to stringResource(R.string.gestures_home_page), recents),
+            gestures.homeButton,
+        ) { gestures.homeButton = it }
         Spacer(Modifier.height(8.dp))
         BracketAction(stringResource(R.string.gestures_store), Palette.accent, Modifier.padding(start = 6.dp), onStore)
         BasicText(

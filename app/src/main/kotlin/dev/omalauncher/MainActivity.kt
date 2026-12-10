@@ -36,6 +36,7 @@ import dev.omalauncher.ui.keysFocused
 import dev.omalauncher.ui.keysStartAgain
 import dev.omalauncher.ui.movesFocus
 import dev.omalauncher.ui.home.panelOf
+import dev.omalauncher.ui.home.Gestures
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.SystemBarsEffect
 import dev.omalauncher.ui.applySystemBars
@@ -218,11 +219,12 @@ class MainActivity : ComponentActivity() {
             // Android keeps Super+Space (the Assistant on a Pixel) and Super+Enter (Home) for itself.
             KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_SPACE -> state.toggle()
             KeyEvent.KEYCODE_T, KeyEvent.KEYCODE_ENTER -> runtime.terminal(null, "Terminal")
+            KeyEvent.KEYCODE_TAB -> runtime.openRecents()
             KeyEvent.KEYCODE_DPAD_DOWN ->
-                if (state.pulled != null) {
-                    state.closePull()
-                } else {
-                    state.openPull(runtime.panelOf(runtime.gestures.swipeDown) ?: return false)
+                when {
+                    state.pulled != null -> state.closePull()
+                    runtime.gestures.swipeDown == Gestures.RECENTS -> runtime.openRecents()
+                    else -> state.openPull(runtime.panelOf(runtime.gestures.swipeDown) ?: return false)
                 }
             KeyEvent.KEYCODE_A -> state.promptRequest = PromptRequest.Type
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> state.requestedPage = keyCode - KeyEvent.KEYCODE_0
