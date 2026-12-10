@@ -320,16 +320,19 @@ internal fun RecentsScreen(
     }
 }
 
-/** OEM floating windows on HyperOS resize by scaling, which only works for a window of the screen's own shape. */
+/** OEM floating windows on HyperOS resize by scaling; a very wide window (1.3 tall per wide) didn't resize, 1.74 does. */
 private fun floatBounds(view: View): android.graphics.Rect {
     val screenWidth = view.rootView.width
     val screenHeight = view.rootView.height
-    val width = screenWidth / 2
-    val height = width * screenHeight / screenWidth.coerceAtLeast(1)
+    val width = screenWidth * 65 / 100
+    val tallness = (FLOAT_TALLNESS + screenHeight.toFloat() / screenWidth.coerceAtLeast(1)) / 2
+    val height = (width * tallness).toInt().coerceAtMost(screenHeight * 85 / 100)
     val left = (screenWidth - width) / 2
     val top = (screenHeight - height) / 2
     return android.graphics.Rect(left, top, left + width, top + height)
 }
+
+private const val FLOAT_TALLNESS = 1.31f
 
 private fun scaleUp(
     view: View,
