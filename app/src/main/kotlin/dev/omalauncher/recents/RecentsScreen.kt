@@ -402,7 +402,8 @@ private fun Cards(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = side),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            reverseLayout = true,
+            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             itemsIndexed(cards, key = { _, card -> card.key }) { _, card ->
