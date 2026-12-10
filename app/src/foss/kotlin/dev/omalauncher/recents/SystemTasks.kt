@@ -109,8 +109,12 @@ class SystemTasks(
             userId = userIdOf(info),
             home = base?.hasCategory(Intent.CATEGORY_HOME) == true,
             baseIntent = base,
+            lastActive = lastActiveOf(info),
         )
     }
+
+    private fun lastActiveOf(info: ActivityManager.RecentTaskInfo): Long =
+        runCatching { Class.forName("android.app.TaskInfo").getDeclaredField("lastActiveTime").apply { isAccessible = true }.getLong(info) }.getOrDefault(0L)
 
     private fun userIdOf(info: ActivityManager.RecentTaskInfo): Int =
         runCatching { info.javaClass.getField("userId").getInt(info) }.getOrDefault(myUserId())

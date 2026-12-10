@@ -97,12 +97,15 @@ internal class RecentCard(
     icon: ImageBitmap?,
     val task: RecentTask? = null,
     val hit: AppHit? = null,
+    val pair: RecentCard? = null,
 ) {
     var icon by mutableStateOf(icon)
     var snapshot by mutableStateOf<ImageBitmap?>(null)
 }
 
 private val shownLast = mutableListOf<RecentCard>()
+
+private val splitPairs = mutableListOf<Pair<Int, Int>>()
 
 private const val MAX_TASKS = 24
 private const val MAX_APPS = 12
@@ -127,7 +130,9 @@ internal fun RecentsScreen(
                 val hidden = setOf(RecentsActivity::class.java.name, MainActivity::class.java.name)
                 val known = cards.associateBy { it.key }
                 withContext(Dispatchers.IO) {
-                    shownTasks(source.tasks(MAX_TASKS), context.packageName, hidden).map { task -> known[taskKey(task)] ?: taskCard(runtime, context, task) }
+                    groupSplits(shownTasks(source.tasks(MAX_TASKS), context.packageName, hidden), splitPairs).map { group ->
+                        known[group.joinToString("+", transform = ::taskKey)] ?: groupCard(runtime, context, group)
+                    }
                 }
             } else {
                 recentApps(runtime, MAX_APPS).map { hit -> RecentCard(hit.key, hit.label, hit.icons(runtime).first, hit = hit) }
@@ -141,9 +146,10 @@ internal fun RecentsScreen(
 
     fun remove(card: RecentCard) {
         cards.remove(card)
-        val task = card.task ?: return
+        val tasks = listOfNotNull(card.task, card.pair?.task)
+        if (tasks.isEmpty()) return
         scope.launch {
-            withContext(Dispatchers.IO) { source.remove(task.id) }
+            withContext(Dispatchers.IO) { tasks.forEach { source.remove(it.id) } }
             if (cards.isEmpty()) onClose()
         }
     }
@@ -158,6 +164,15 @@ internal fun RecentsScreen(
         if (task == null) {
             card.hit?.open(runtime)
             onOpened()
+            return
+        }
+        val bottom = card.pair?.task
+        if (bottom != null) {
+            splitPairs += task.id to bottom.id
+            scope.launch {
+                withContext(Dispatchers.IO) { source.split(task, bottom) }
+                onOpened()
+            }
             return
         }
         val options = bounds?.let { scaleUp(view, it) }
@@ -188,6 +203,7 @@ internal fun RecentsScreen(
         splitFirst = null
         val a = first.task ?: return
         val b = second.task ?: return
+        splitPairs += a.id to b.id
         scope.launch {
             withContext(Dispatchers.IO) { source.split(a, b) }
             onOpened()
@@ -200,7 +216,7 @@ internal fun RecentsScreen(
     ) {
         val first = splitFirst
         when {
-            first == null -> open(card, bounds)
+            first == null || card.pair != null -> open(card, bounds)
             first.key == card.key -> splitFirst = null
             else -> split(first, card)
         }
@@ -210,7 +226,7 @@ internal fun RecentsScreen(
     val floatLabel = stringResource(R.string.recents_float)
 
     fun menuOf(card: RecentCard): List<Pair<String, () -> Unit>> =
-        if (card.task == null || splitFirst != null) {
+        if (card.task == null || card.pair != null || splitFirst != null) {
             emptyList()
         } else {
             listOfNotNull(
@@ -275,6 +291,16 @@ private fun scaleUp(
     ActivityOptions
         .makeScaleUpAnimation(view, bounds.left.toInt(), bounds.top.toInt(), bounds.width.toInt(), bounds.height.toInt())
         .toBundle()
+
+private fun groupCard(
+    runtime: Runtime,
+    context: Context,
+    group: List<RecentTask>,
+): RecentCard {
+    val top = taskCard(runtime, context, group[0])
+    val bottom = group.getOrNull(1)?.let { taskCard(runtime, context, it) } ?: return top
+    return RecentCard("${top.key}+${bottom.key}", "${top.label} | ${bottom.label}", top.icon, task = top.task, pair = bottom)
+}
 
 private fun taskCard(
     runtime: Runtime,
@@ -355,9 +381,11 @@ private fun Card(
     val aspect = screen.screenHeightDp.toFloat() / screen.screenWidthDp.coerceAtLeast(1)
     val context = LocalContext.current
     LaunchedEffect(card, reloads) {
-        val task = card.task ?: return@LaunchedEffect
-        withContext(Dispatchers.IO) { source.snapshot(task.id) }?.let { card.snapshot = it.asImageBitmap() }
-        if (card.icon == null) card.icon = withContext(Dispatchers.IO) { packageIcon(context, task.packageName) }
+        for (part in listOfNotNull(card, card.pair)) {
+            val task = part.task ?: continue
+            withContext(Dispatchers.IO) { source.snapshot(task.id) }?.let { part.snapshot = it.asImageBitmap() }
+            if (part.icon == null) part.icon = withContext(Dispatchers.IO) { packageIcon(context, task.packageName) }
+        }
     }
     val pictureHeight = minOf(width * aspect, maxHeight - 48.dp)
     val offset = remember { Animatable(0f) }
@@ -411,6 +439,7 @@ private fun Card(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 card.icon?.let { Image(it, null, Modifier.size(22.dp)) }
+                card.pair?.icon?.let { Image(it, null, Modifier.padding(start = 4.dp).size(22.dp)) }
                 BasicText(
                     card.label,
                     Modifier.padding(start = 8.dp).weight(1f, fill = false),
@@ -436,15 +465,36 @@ private fun Card(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            val snapshot = card.snapshot
-            val icon = card.icon
-            if (snapshot != null) {
-                Image(snapshot, card.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-            } else if (icon != null) {
-                Image(icon, card.label, Modifier.size(64.dp))
+            val bottom = card.pair
+            if (bottom == null) {
+                Picture(card)
             } else {
-                BasicText(card.label.take(1).uppercase(), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Title))
+                Column(Modifier.fillMaxSize()) {
+                    Picture(card, Modifier.weight(1f))
+                    Spacer(Modifier.fillMaxWidth().height(3.dp).background(LauncherStyle.tileBorder))
+                    Picture(bottom, Modifier.weight(1f))
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun Picture(
+    card: RecentCard,
+    modifier: Modifier = Modifier.fillMaxSize(),
+) {
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val snapshot = card.snapshot
+        val icon = card.icon
+        when {
+            snapshot != null -> {
+                val shape = (snapshot.height.toFloat() / snapshot.width) / (maxHeight / maxWidth)
+                val scale = if (shape in 0.8f..1.25f) ContentScale.Crop else ContentScale.Fit
+                Image(snapshot, card.label, Modifier.fillMaxSize(), contentScale = scale, alignment = Alignment.TopCenter)
+            }
+            icon != null -> Image(icon, card.label, Modifier.size(56.dp))
+            else -> BasicText(card.label.take(1).uppercase(), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Title))
         }
     }
 }

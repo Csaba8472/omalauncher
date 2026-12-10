@@ -17,6 +17,8 @@ data class RecentTask(
     val userId: Int,
     val home: Boolean,
     val baseIntent: Intent? = null,
+    /** Android's uptime when the task last left the screen; a split pair leaves it together. */
+    val lastActive: Long = 0L,
 ) {
     val component get() = ComponentName(packageName, className)
 }
@@ -86,3 +88,25 @@ fun shownTasks(
     tasks
         .filter { task -> !task.home && !(task.packageName == ownPackage && task.className in hidden) }
         .distinctBy { it.id }
+
+fun groupSplits(
+    tasks: List<RecentTask>,
+    pairs: Collection<Pair<Int, Int>>,
+): List<List<RecentTask>> {
+    val groups = mutableListOf<List<RecentTask>>()
+    var i = 0
+    while (i < tasks.size) {
+        val task = tasks[i]
+        val next = tasks.getOrNull(i + 1)
+        val made = next?.let { n -> pairs.firstOrNull { it == (task.id to n.id) || it == (n.id to task.id) } }
+        val together = next != null && task.lastActive != 0L && task.lastActive == next.lastActive
+        if (next != null && (made != null || together)) {
+            groups += if (made != null && made.first == next.id) listOf(next, task) else listOf(task, next)
+            i += 2
+        } else {
+            groups += listOf(task)
+            i += 1
+        }
+    }
+    return groups
+}
